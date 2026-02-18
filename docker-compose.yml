@@ -1,0 +1,139 @@
+services:
+  nextcloud:
+    image: nextcloud:32.0.5-apache
+    container_name: nextcloud
+    restart: unless-stopped
+    volumes:
+      - nextcloud_data:/var/www/html
+      - ${STORAGE_PATH}:/var/www/html/data
+      - ./hsts.conf:/etc/apache2/conf-enabled/hsts.conf:ro
+      - ./opcache.ini:/usr/local/etc/php/conf.d/opcache-recommended.ini:ro
+      - ./php-tuning.ini:/usr/local/etc/php/conf.d/zzz-php-tuning.ini:ro
+    environment:
+      - POSTGRES_HOST=db
+      - POSTGRES_DB=nextcloud
+      - POSTGRES_USER=nextcloud
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
+      - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
+      - NEXTCLOUD_TRUSTED_DOMAINS=${NEXTCLOUD_DOMAIN}
+      - REDIS_HOST=redis
+      - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
+      - OVERWRITEPROTOCOL=https
+      - OVERWRITECLIURL=https://${NEXTCLOUD_DOMAIN}
+    networks:
+      - newt_default
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+ 
+  cron:
+    image: nextcloud:32.0.5-apache
+    container_name: nextcloud-cron
+    restart: unless-stopped
+    volumes:
+      - nextcloud_data:/var/www/html
+      - ${STORAGE_PATH}:/var/www/html/data
+    entrypoint: /cron.sh
+    depends_on:
+      - nextcloud
+    networks:
+      - internal
+
+  db:
+    image: postgres:17.7-alpine
+    container_name: nextcloud-db
+    restart: unless-stopped
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=nextcloud
+      - POSTGRES_USER=nextcloud
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nextcloud -d nextcloud"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: nextcloud-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: redis-server --requirepass ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  collabora:
+    image: collabora/code:latest
+    container_name: nextcloud-collabora
+    restart: unless-stopped
+    environment:
+      - aliasgroup1=https://${NEXTCLOUD_DOMAIN}:443
+      - extra_params=--o:ssl.enable=false --o:ssl.termination=true
+      - username=${COLLABORA_USER}
+      - password=${COLLABORA_PASSWORD}
+    cap_add:
+      - MKNOD
+    networks:
+      - newt_default
+      - internal
+      
+  talk-hpb:
+    image: nextcloud/aio-talk:latest
+    container_name: nextcloud-talk-hpb
+    restart: unless-stopped
+    init: true
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+    environment:
+      - NC_DOMAIN=${NEXTCLOUD_DOMAIN}
+      - TALK_HOST=${TALK_DOMAIN}
+      - TURN_SECRET=${TURN_SECRET}
+      - SIGNALING_SECRET=${SIGNALING_SECRET}
+      - INTERNAL_SECRET=${INTERNAL_SECRET}
+      - TZ=Europe/Berlin
+      - TALK_PORT=3478
+    networks:
+      - newt_default
+      - internal
+
+  notify-push:
+    image: nextcloud:32.0.5-apache
+    container_name: nextcloud-notify-push
+    restart: unless-stopped
+    volumes:
+      - nextcloud_data:/var/www/html
+    entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push
+    command: /var/www/html/config/config.php
+    environment:
+      - NEXTCLOUD_URL=http://nextcloud
+    networks:
+      - newt_default
+      - internal
+    depends_on:
+      - nextcloud
+
+networks:
+  newt_default:
+    external: true
+  internal:
+    driver: bridge
+
+volumes:
+  nextcloud_data:
+  db_data:
+  redis_data:

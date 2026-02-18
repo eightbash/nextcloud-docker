@@ -1,0 +1,9 @@
+# Environment (contains secrets)
+.env
+.env.backup.*
+
+# Generated credentials
+credentials.txt
+
+# Generated uninstall script
+uninstall.sh
